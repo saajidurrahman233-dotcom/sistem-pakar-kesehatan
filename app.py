@@ -248,23 +248,84 @@ elif page == "Basis Pengetahuan":
         )
 
 else:
-    st.header("Cara kerja sistem", icon=":material/settings:")
-    st.markdown("""
-1. Pengguna memilih gejala dan tingkat keyakinan untuk setiap gejala.
-2. **Forward Chaining** mencocokkan fakta gejala dengan premis IF pada aturan produksi.
-3. Jika premis cocok, aturan ditembakkan dan kesimpulan penyakit ditambahkan ke daftar kandidat.
-4. **Certainty Factor** menghitung CF aturan dari CF pakar dan CF pengguna.
-5. CF beberapa gejala untuk penyakit yang sama digabungkan menggunakan kombinasi CF positif.
-6. Sistem menampilkan maksimal delapan kandidat, deskripsi, informasi pencegahan dari workbook, serta rule trace.
+    st.header("Penjelasan sistem", icon=":material/info:")
+    st.caption(
+        "Penjelasan berikut menggunakan bahasa Indonesia agar cara kerja "
+        "sistem lebih mudah dipahami."
+    )
 
-**Rumus CF aturan:** CF(H,E) = CF pakar × CF pengguna.
+    cara_tab, kerja_tab, metode_tab = st.tabs(
+        ["Cara menggunakan", "Cara kerja", "Metode dan batasan"]
+    )
 
-**Kombinasi CF positif:** CF gabungan = CF lama + CF baru × (1 − CF lama).
-
-**Catatan metodologi:** Workbook menyediakan kolom `cf_pakar_estimasi` dan bobot gejala. Karena nilai `cf_pakar_estimasi` yang tersedia berskala sangat kecil, prototipe menggunakan normalisasi bobot gejala (bobot/7) sebagai estimasi CF pakar, dan tetap menampilkan CF asli pada jejak aturan agar prosesnya transparan. Estimasi ini perlu disahkan oleh pakar kesehatan sebelum penggunaan nyata.
-
-**Batasan:** Dataset memuat nama penyakit dan gejala, tetapi informasi asal rujukan medis eksternal tidak tercantum lengkap di workbook. Untuk laporan akademik, cantumkan workbook sebagai sumber basis data dan tambahkan referensi medis resmi yang diverifikasi dosen/pakar. Jangan menggunakan aplikasi ini untuk menentukan obat atau menggantikan konsultasi medis.
+    with cara_tab:
+        st.subheader("Langkah penggunaan")
+        st.markdown("""
+1. Buka halaman **Diagnosis**.
+2. Pada kotak **Gejala**, cari dan pilih gejala yang Anda alami.
+3. Untuk setiap gejala, tentukan tingkat keyakinan dari **Tidak yakin** sampai **Sangat yakin**.
+4. Tekan tombol **Proses diagnosis**.
+5. Baca daftar penyakit yang paling mungkin, beserta nilai keyakinan sistem.
+6. Buka hasil untuk melihat deskripsi, informasi pencegahan, dan jejak aturan yang digunakan.
 """)
+        st.info(
+            "Nilai keyakinan adalah perkiraan sistem, bukan kepastian penyakit.",
+            title="Cara membaca hasil",
+            icon=":material/lightbulb:",
+        )
+
+    with kerja_tab:
+        st.subheader("Cara sistem menghasilkan hasil")
+        st.markdown("""
+1. Gejala yang dipilih menjadi **fakta awal**.
+2. Sistem memeriksa aturan dalam basis pengetahuan. Setiap aturan mempunyai bentuk:
+   **Jika gejala tertentu, maka kemungkinan penyakit tertentu**.
+3. Jika gejala cocok dengan aturan, sistem memasukkan penyakit tersebut ke daftar kandidat.
+4. Sistem menghitung nilai keyakinan dari bobot pakar dan tingkat keyakinan pengguna.
+5. Jika beberapa gejala menunjuk ke penyakit yang sama, nilainya digabungkan menjadi satu nilai akhir.
+6. Penyakit diurutkan dari nilai keyakinan terbesar ke terkecil dan ditampilkan maksimal delapan kandidat.
+""")
+        st.markdown(
+            "**Forward Chaining** berarti sistem memulai dari gejala yang diketahui, "
+            "kemudian mencari aturan yang cocok untuk menghasilkan kemungkinan penyakit."
+        )
+
+    with metode_tab:
+        st.subheader("Metode perhitungan")
+        st.markdown("""
+**Nilai keyakinan aturan**
+
+Nilai keyakinan aturan dihitung dengan mengalikan dua nilai:
+
+- **Nilai pakar**: perkiraan dari bobot gejala pada workbook.
+- **Nilai pengguna**: tingkat keyakinan yang dipilih pengguna.
+
+Rumus:
+
+`Nilai aturan = Nilai pakar × Nilai pengguna`
+
+**Penggabungan beberapa gejala**
+
+Jika beberapa gejala menunjuk ke penyakit yang sama, nilai digabungkan dengan rumus:
+
+`Nilai baru = Nilai lama + Nilai gejala × (1 − Nilai lama)`
+
+Metode ini digunakan agar beberapa gejala yang saling mendukung dapat meningkatkan nilai keyakinan penyakit.
+""")
+        st.subheader("Batasan penggunaan")
+        st.warning(
+            "Aplikasi ini hanya prototipe pembelajaran. Hasil tidak digunakan untuk "
+            "menentukan obat atau menggantikan pemeriksaan dokter.",
+            title="Penting untuk diketahui",
+            icon=":material/health_and_safety:",
+        )
+        st.markdown("""
+- Nilai pakar pada prototipe ini diperkirakan dari bobot gejala, sehingga perlu disahkan oleh pakar kesehatan.
+- Workbook adalah sumber basis data utama, tetapi informasi rujukan medis eksternal belum tercantum lengkap.
+- Untuk laporan akademik, cantumkan workbook sebagai sumber dan tambahkan rujukan medis resmi yang telah diverifikasi.
+- Jika gejala berat atau darurat, segera cari pertolongan medis.
+""")
+
     st.header("Ringkasan spesifikasi", icon=":material/fact_check:")
     st.table(
         pd.DataFrame([
