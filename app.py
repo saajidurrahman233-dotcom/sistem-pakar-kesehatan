@@ -2,7 +2,11 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-st.set_page_config(page_title="Sistem Pakar Diagnosis Kesehatan", page_icon="🩺", layout="wide")
+st.set_page_config(
+    page_title="Sistem Pakar Diagnosis Kesehatan",
+    page_icon=":material/medical_services:",
+    layout="centered",
+)
 BASE_DIR = Path(__file__).resolve().parent
 DATA_FILE = BASE_DIR / "Basis_Data_Sistem_Pakar_Kesehatan.xlsx"
 
@@ -79,12 +83,21 @@ except Exception as exc:
     st.error(f"Gagal membaca basis pengetahuan: {exc}")
     st.stop()
 
-st.title("🩺 Sistem Pakar Diagnosis Kesehatan")
-st.caption("Forward Chaining + Certainty Factor (CF) | Basis pengetahuan dari workbook UAS")
-st.warning("Aplikasi ini merupakan prototipe pembelajaran, bukan alat diagnosis medis. Hasil tidak menggantikan pemeriksaan dokter. Jika gejala berat/darurat, segera cari pertolongan medis.")
+st.title(
+    "Sistem Pakar Diagnosis Kesehatan",
+    icon=":material/medical_services:",
+)
+st.caption("Pilih gejala untuk mendapatkan daftar kemungkinan penyakit berdasarkan basis pengetahuan.")
+st.warning(
+    "Aplikasi ini adalah prototipe pembelajaran, bukan alat diagnosis medis. "
+    "Hasil tidak menggantikan pemeriksaan dokter. Jika gejala berat atau darurat, "
+    "segera cari pertolongan medis.",
+    title="Peringatan penting",
+    icon=":material/health_and_safety:",
+)
 
 with st.sidebar:
-    st.header("Informasi Basis Pengetahuan")
+    st.header("Informasi basis pengetahuan", icon=":material/database:")
     st.metric("Gejala", len(symptoms_df))
     st.metric("Penyakit", len(diseases_df))
     st.metric("Aturan IF–THEN", len(rules_df))
@@ -92,23 +105,53 @@ with st.sidebar:
     st.markdown("**Metode ketidakpastian:** Certainty Factor")
     st.markdown("**Sumber internal:** Basis_Data_Sistem_Pakar_Kesehatan.xlsx")
 
-page = st.radio("Navigasi", ["Diagnosis", "Basis Pengetahuan", "Tentang Sistem"], horizontal=True)
+page = st.segmented_control(
+    "Navigasi",
+    ["Diagnosis", "Basis Pengetahuan", "Tentang Sistem"],
+    default="Diagnosis",
+    key="page",
+    label_visibility="collapsed",
+    width="stretch",
+)
 
 if page == "Diagnosis":
-    st.subheader("Masukkan gejala yang dialami")
-    st.write("Pilih gejala yang relevan. Tingkat keyakinan pengguna dapat diatur setelah memilih gejala.")
+    st.header("Masukkan gejala", icon=":material/checklist:")
+    st.caption("Pilih gejala yang Anda alami, lalu tentukan tingkat keyakinannya.")
     symptom_options = sorted(symptoms_df["nama_gejala"].dropna().astype(str).unique().tolist())
-    selected = st.multiselect("Gejala", symptom_options, placeholder="Ketik untuk mencari gejala...")
-    user_cf = {}
-    if selected:
-        st.markdown("#### Tingkat keyakinan terhadap gejala")
-        cols = st.columns(2)
-        confidence_labels = {"Tidak yakin": 0.2, "Kurang yakin": 0.4, "Cukup yakin": 0.6, "Yakin": 0.8, "Sangat yakin": 1.0}
-        for i, symptom in enumerate(selected):
-            with cols[i % 2]:
-                choice = st.select_slider(f"{symptom}", options=list(confidence_labels.keys()), value="Yakin", key=f"cf_{i}")
-                user_cf[symptom] = confidence_labels[choice]
-    if st.button("Proses Diagnosis", type="primary", disabled=not selected):
+    with st.container(border=True):
+        selected = st.multiselect(
+            "Gejala",
+            symptom_options,
+            placeholder="Cari dan pilih gejala...",
+            width="stretch",
+        )
+        user_cf = {}
+        if selected:
+            st.markdown("**Tingkat keyakinan terhadap gejala**")
+            cols = st.columns(2)
+            confidence_labels = {
+                "Tidak yakin": 0.2,
+                "Kurang yakin": 0.4,
+                "Cukup yakin": 0.6,
+                "Yakin": 0.8,
+                "Sangat yakin": 1.0,
+            }
+            for i, symptom in enumerate(selected):
+                with cols[i % 2]:
+                    choice = st.select_slider(
+                        symptom,
+                        options=list(confidence_labels.keys()),
+                        value="Yakin",
+                        key=f"cf_{i}",
+                    )
+                    user_cf[symptom] = confidence_labels[choice]
+    if st.button(
+        "Proses diagnosis",
+        type="primary",
+        disabled=not selected,
+        icon=":material/analytics:",
+        width="stretch",
+    ):
         results, trace = forward_chaining(selected, user_cf, rules_df, weight_map)
         st.session_state["diagnosis_results"] = results
         st.session_state["diagnosis_trace"] = trace
@@ -119,7 +162,8 @@ if page == "Diagnosis":
         if not results:
             st.info("Tidak ditemukan aturan yang cocok. Coba periksa kembali gejala atau basis aturan.")
         else:
-            st.subheader("Hasil diagnosis (maksimal 8 kandidat teratas)")
+            st.header("Hasil diagnosis", icon=":material/analytics:")
+            st.caption("Ditampilkan maksimal 8 kandidat dengan nilai keyakinan tertinggi.")
             disease_lookup = diseases_df.set_index("nama_penyakit").to_dict("index")
             for rank, item in enumerate(results[:8], start=1):
                 disease = item["Penyakit"]
@@ -135,27 +179,76 @@ if page == "Diagnosis":
                         st.markdown("**Informasi pencegahan/perawatan pada dataset:**")
                         for p in precautions:
                             st.write(f"- {p}")
-            st.subheader("Jejak inferensi (Rule Trace)")
-            st.write("Aturan yang aktif karena gejalanya dipilih pengguna:")
+            st.header("Jejak inferensi", icon=":material/account_tree:")
+            st.caption("Aturan yang aktif berdasarkan gejala yang dipilih.")
             trace_df = pd.DataFrame([{ "Kode aturan": x["aturan"], "IF (gejala)": x["gejala"], "THEN (diagnosis)": x["penyakit"],
                                       "CF pakar*": round(x["cf_pakar"], 4), "CF pengguna": round(x["cf_user"], 2),
                                       "CF aturan": round(x["cf_rule"], 4), "CF dataset asli": round(x["cf_dataset"], 6)} for x in trace])
-            st.dataframe(trace_df, use_container_width=True, hide_index=True)
+            st.dataframe(
+                trace_df,
+                width="stretch",
+                hide_index=True,
+                alt="Tabel aturan inferensi yang aktif beserta nilai certainty factor.",
+            )
             st.caption("*CF pakar pada prototipe ini diestimasi dari bobot gejala pada workbook (bobot/7). Kolom CF dataset asli ditampilkan untuk transparansi; nilai tersebut tidak dipakai langsung karena skalanya sangat kecil. Nilai CF merupakan estimasi sistem, bukan probabilitas klinis.")
             out = pd.DataFrame(results[:8])
-            st.download_button("Unduh hasil diagnosis CSV", out.to_csv(index=False).encode("utf-8-sig"), "hasil_diagnosis.csv", "text/csv")
-            st.download_button("Unduh jejak aturan CSV", trace_df.to_csv(index=False).encode("utf-8-sig"), "rule_trace.csv", "text/csv")
+            with st.container(horizontal=True):
+                st.download_button(
+                    "Unduh hasil diagnosis",
+                    out.to_csv(index=False).encode("utf-8-sig"),
+                    "hasil_diagnosis.csv",
+                    "text/csv",
+                    icon=":material/download:",
+                )
+                st.download_button(
+                    "Unduh jejak aturan",
+                    trace_df.to_csv(index=False).encode("utf-8-sig"),
+                    "rule_trace.csv",
+                    "text/csv",
+                    icon=":material/download:",
+                )
 
 elif page == "Basis Pengetahuan":
-    st.subheader("Daftar gejala")
-    st.dataframe(symptoms_df, use_container_width=True, hide_index=True)
-    st.subheader("Daftar penyakit")
-    st.dataframe(diseases_df[[c for c in ["kode_penyakit", "nama_penyakit", "deskripsi"] if c in diseases_df.columns]], use_container_width=True, hide_index=True)
-    st.subheader("Aturan produksi IF–THEN")
-    st.dataframe(rules_df[[c for c in ["kode_aturan", "IF", "THEN", "cf_pakar_estimasi"] if c in rules_df.columns]], use_container_width=True, hide_index=True)
+    st.header("Basis pengetahuan", icon=":material/database:")
+    gejala_tab, penyakit_tab, aturan_tab = st.tabs(
+        ["Gejala", "Penyakit", "Aturan"]
+    )
+    with gejala_tab:
+        st.dataframe(
+            symptoms_df,
+            width="stretch",
+            hide_index=True,
+            alt="Daftar gejala dalam basis pengetahuan.",
+        )
+    with penyakit_tab:
+        st.dataframe(
+            diseases_df[
+                [
+                    c
+                    for c in ["kode_penyakit", "nama_penyakit", "deskripsi"]
+                    if c in diseases_df.columns
+                ]
+            ],
+            width="stretch",
+            hide_index=True,
+            alt="Daftar penyakit beserta deskripsinya.",
+        )
+    with aturan_tab:
+        st.dataframe(
+            rules_df[
+                [
+                    c
+                    for c in ["kode_aturan", "IF", "THEN", "cf_pakar_estimasi"]
+                    if c in rules_df.columns
+                ]
+            ],
+            width="stretch",
+            hide_index=True,
+            alt="Daftar aturan produksi IF-THEN.",
+        )
 
 else:
-    st.subheader("Cara kerja sistem")
+    st.header("Cara kerja sistem", icon=":material/settings:")
     st.markdown("""
 1. Pengguna memilih gejala dan tingkat keyakinan untuk setiap gejala.
 2. **Forward Chaining** mencocokkan fakta gejala dengan premis IF pada aturan produksi.
@@ -172,13 +265,15 @@ else:
 
 **Batasan:** Dataset memuat nama penyakit dan gejala, tetapi informasi asal rujukan medis eksternal tidak tercantum lengkap di workbook. Untuk laporan akademik, cantumkan workbook sebagai sumber basis data dan tambahkan referensi medis resmi yang diverifikasi dosen/pakar. Jangan menggunakan aplikasi ini untuk menentukan obat atau menggantikan konsultasi medis.
 """)
-    st.subheader("Ringkasan pemenuhan spesifikasi UAS")
-    st.table(pd.DataFrame([
-        ["Basis pengetahuan", f"{len(rules_df)} aturan, {len(symptoms_df)} gejala, {len(diseases_df)} penyakit", "Memenuhi jumlah minimum"],
-        ["Mesin inferensi", "Forward Chaining dengan pencocokan aturan dan rule trace", "Diimplementasikan"],
-        ["Ketidakpastian", "Certainty Factor", "Diimplementasikan; bobot CF perlu validasi pakar"],
-        ["Explanation Facility", "Daftar aturan aktif dan rincian CF pakar/pengguna/aturan", "Diimplementasikan"],
-    ], columns=["Spesifikasi", "Implementasi", "Status"]))
+    st.header("Ringkasan spesifikasi", icon=":material/fact_check:")
+    st.table(
+        pd.DataFrame([
+            ["Basis pengetahuan", f"{len(rules_df)} aturan, {len(symptoms_df)} gejala, {len(diseases_df)} penyakit", "Memenuhi jumlah minimum"],
+            ["Mesin inferensi", "Forward Chaining dengan pencocokan aturan dan rule trace", "Diimplementasikan"],
+            ["Ketidakpastian", "Certainty Factor", "Diimplementasikan; bobot CF perlu validasi pakar"],
+            ["Explanation Facility", "Daftar aturan aktif dan rincian CF pakar/pengguna/aturan", "Diimplementasikan"],
+        ], columns=["Spesifikasi", "Implementasi", "Status"]),
+        alt="Ringkasan pemenuhan spesifikasi sistem pakar.",
+    )
 
-st.divider()
 st.caption("Proyek akademik UAS Sistem Pakar • Python + Streamlit")
