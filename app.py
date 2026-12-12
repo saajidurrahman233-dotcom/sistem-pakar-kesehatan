@@ -1,0 +1,184 @@
+from pathlib import Path
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="Sistem Pakar Diagnosis Kesehatan", page_icon="🩺", layout="wide")
+BASE_DIR = Path(__file__).resolve().parent
+DATA_FILE = BASE_DIR / "Basis_Data_Sistem_Pakar_Kesehatan.xlsx"
+
+@st.cache_data
+def load_data():
+    if not DATA_FILE.exists():
+        raise FileNotFoundError(f"File basis data tidak ditemukan: {DATA_FILE.name}")
+    xls = pd.ExcelFile(DATA_FILE)
+    required = {"Gejala", "Penyakit", "Aturan_IF_THEN", "Data_Gejala"}
+    if not required.issubset(set(xls.sheet_names)):
+        raise ValueError(f"Sheet wajib tidak lengkap. Ditemukan: {xls.sheet_names}")
+    symptoms = pd.read_excel(DATA_FILE, sheet_name="Gejala").fillna("")
+    diseases = pd.read_excel(DATA_FILE, sheet_name="Penyakit").fillna("")
+    rules = pd.read_excel(DATA_FILE, sheet_name="Aturan_IF_THEN").fillna("")
+    weights = pd.read_excel(DATA_FILE, sheet_name="Data_Gejala").fillna("")
+    # Bobot gejala 1-7 dipakai sebagai estimasi CF pakar (bobot/7).
+    weights["weight"] = pd.to_numeric(weights["weight"], errors="coerce").fillna(1)
+    weights["Gejala"] = weights["Gejala"].astype(str).str.strip()
+    weights["Disease"] = weights["Disease"].astype(str).str.strip()
+    weight_map = weights.groupby(["Disease", "Gejala"])["weight"].max().to_dict()
+    for col in ["nama_gejala", "nama_penyakit", "kode_gejala", "kode_penyakit"]:
+        rules[col] = rules[col].astype(str).str.strip()
+    rules["IF"] = rules["IF"].astype(str).str.strip()
+    rules["THEN"] = rules["THEN"].astype(str).str.strip()
+    rules["cf_pakar_estimasi"] = pd.to_numeric(rules["cf_pakar_estimasi"], errors="coerce").fillna(0)
+    symptoms["nama_gejala"] = symptoms["nama_gejala"].astype(str).str.strip()
+    diseases["nama_penyakit"] = diseases["nama_penyakit"].astype(str).str.strip()
+    return symptoms, diseases, rules, weight_map
+
+def combine_cf(values):
+    """Kombinasi CF positif: CFbaru = CF1 + CF2*(1-CF1)."""
+    result = 0.0
+    for value in values:
+        value = max(0.0, min(1.0, float(value)))
+        result = result + value * (1.0 - result)
+    return result
+
+def forward_chaining(selected_symptoms, user_cf, rules, weight_map):
+    facts = set(selected_symptoms)
+    fired = []
+    by_disease = {}
+    # Iterasi aturan produksi: IF gejala diketahui THEN tambahkan fakta diagnosis.
+    # Mesin terus memeriksa aturan sampai tidak ada fakta diagnosis baru.
+    known_diagnoses = set()
+    changed = True
+    while changed:
+        changed = False
+        for _, rule in rules.iterrows():
+            symptom = rule["nama_gejala"]
+            disease = rule["nama_penyakit"]
+            if symptom in facts:
+                key = (str(rule.get("kode_aturan", "")), symptom, disease)
+                if key in {(x["key"]) for x in fired}:
+                    continue
+                pakar_weight = weight_map.get((disease, symptom), 1.0)
+                cf_expert = max(0.0, min(1.0, float(pakar_weight) / 7.0))
+                cf_user = float(user_cf.get(symptom, 1.0))
+                cf_rule = cf_expert * cf_user
+                fired.append({"key": key, "aturan": rule.get("kode_aturan", ""), "gejala": symptom,
+                              "penyakit": disease, "cf_pakar": cf_expert, "cf_user": cf_user,
+                              "cf_rule": cf_rule, "cf_dataset": float(rule["cf_pakar_estimasi"])})
+                by_disease.setdefault(disease, []).append(cf_rule)
+                if disease not in known_diagnoses:
+                    known_diagnoses.add(disease)
+                    changed = True
+    results = [{"Penyakit": name, "CF": combine_cf(values), "Jumlah aturan cocok": len(values)}
+               for name, values in by_disease.items()]
+    results.sort(key=lambda x: x["CF"], reverse=True)
+    return results, fired
+
+try:
+    symptoms_df, diseases_df, rules_df, weight_map = load_data()
+except Exception as exc:
+    st.error(f"Gagal membaca basis pengetahuan: {exc}")
+    st.stop()
+
+st.title("🩺 Sistem Pakar Diagnosis Kesehatan")
+st.caption("Forward Chaining + Certainty Factor (CF) | Basis pengetahuan dari workbook UAS")
+st.warning("Aplikasi ini merupakan prototipe pembelajaran, bukan alat diagnosis medis. Hasil tidak menggantikan pemeriksaan dokter. Jika gejala berat/darurat, segera cari pertolongan medis.")
+
+with st.sidebar:
+    st.header("Informasi Basis Pengetahuan")
+    st.metric("Gejala", len(symptoms_df))
+    st.metric("Penyakit", len(diseases_df))
+    st.metric("Aturan IF–THEN", len(rules_df))
+    st.markdown("**Metode inferensi:** Forward Chaining")
+    st.markdown("**Metode ketidakpastian:** Certainty Factor")
+    st.markdown("**Sumber internal:** Basis_Data_Sistem_Pakar_Kesehatan.xlsx")
+
+page = st.radio("Navigasi", ["Diagnosis", "Basis Pengetahuan", "Tentang Sistem"], horizontal=True)
+
+if page == "Diagnosis":
+    st.subheader("Masukkan gejala yang dialami")
+    st.write("Pilih gejala yang relevan. Tingkat keyakinan pengguna dapat diatur setelah memilih gejala.")
+    symptom_options = sorted(symptoms_df["nama_gejala"].dropna().astype(str).unique().tolist())
+    selected = st.multiselect("Gejala", symptom_options, placeholder="Ketik untuk mencari gejala...")
+    user_cf = {}
+    if selected:
+        st.markdown("#### Tingkat keyakinan terhadap gejala")
+        cols = st.columns(2)
+        confidence_labels = {"Tidak yakin": 0.2, "Kurang yakin": 0.4, "Cukup yakin": 0.6, "Yakin": 0.8, "Sangat yakin": 1.0}
+        for i, symptom in enumerate(selected):
+            with cols[i % 2]:
+                choice = st.select_slider(f"{symptom}", options=list(confidence_labels.keys()), value="Yakin", key=f"cf_{i}")
+                user_cf[symptom] = confidence_labels[choice]
+    if st.button("Proses Diagnosis", type="primary", disabled=not selected):
+        results, trace = forward_chaining(selected, user_cf, rules_df, weight_map)
+        st.session_state["diagnosis_results"] = results
+        st.session_state["diagnosis_trace"] = trace
+        st.session_state["selected_symptoms"] = selected
+    if "diagnosis_results" in st.session_state:
+        results = st.session_state["diagnosis_results"]
+        trace = st.session_state["diagnosis_trace"]
+        if not results:
+            st.info("Tidak ditemukan aturan yang cocok. Coba periksa kembali gejala atau basis aturan.")
+        else:
+            st.subheader("Hasil diagnosis (maksimal 8 kandidat teratas)")
+            disease_lookup = diseases_df.set_index("nama_penyakit").to_dict("index")
+            for rank, item in enumerate(results[:8], start=1):
+                disease = item["Penyakit"]
+                info = disease_lookup.get(disease, {})
+                pct = item["CF"] * 100
+                with st.expander(f"{rank}. {disease} — tingkat keyakinan sistem {pct:.2f}%", expanded=(rank == 1)):
+                    st.progress(min(1.0, max(0.0, item["CF"])))
+                    st.write(info.get("deskripsi", "Deskripsi tidak tersedia."))
+                    st.caption(f"Aturan gejala cocok: {item['Jumlah aturan cocok']}")
+                    precautions = [str(info.get(f"Precaution_{i}", "")).strip() for i in range(1, 5)]
+                    precautions = [p for p in precautions if p and p.lower() != "nan"]
+                    if precautions:
+                        st.markdown("**Informasi pencegahan/perawatan pada dataset:**")
+                        for p in precautions:
+                            st.write(f"- {p}")
+            st.subheader("Jejak inferensi (Rule Trace)")
+            st.write("Aturan yang aktif karena gejalanya dipilih pengguna:")
+            trace_df = pd.DataFrame([{ "Kode aturan": x["aturan"], "IF (gejala)": x["gejala"], "THEN (diagnosis)": x["penyakit"],
+                                      "CF pakar*": round(x["cf_pakar"], 4), "CF pengguna": round(x["cf_user"], 2),
+                                      "CF aturan": round(x["cf_rule"], 4), "CF dataset asli": round(x["cf_dataset"], 6)} for x in trace])
+            st.dataframe(trace_df, use_container_width=True, hide_index=True)
+            st.caption("*CF pakar pada prototipe ini diestimasi dari bobot gejala pada workbook (bobot/7). Kolom CF dataset asli ditampilkan untuk transparansi; nilai tersebut tidak dipakai langsung karena skalanya sangat kecil. Nilai CF merupakan estimasi sistem, bukan probabilitas klinis.")
+            out = pd.DataFrame(results[:8])
+            st.download_button("Unduh hasil diagnosis CSV", out.to_csv(index=False).encode("utf-8-sig"), "hasil_diagnosis.csv", "text/csv")
+            st.download_button("Unduh jejak aturan CSV", trace_df.to_csv(index=False).encode("utf-8-sig"), "rule_trace.csv", "text/csv")
+
+elif page == "Basis Pengetahuan":
+    st.subheader("Daftar gejala")
+    st.dataframe(symptoms_df, use_container_width=True, hide_index=True)
+    st.subheader("Daftar penyakit")
+    st.dataframe(diseases_df[[c for c in ["kode_penyakit", "nama_penyakit", "deskripsi"] if c in diseases_df.columns]], use_container_width=True, hide_index=True)
+    st.subheader("Aturan produksi IF–THEN")
+    st.dataframe(rules_df[[c for c in ["kode_aturan", "IF", "THEN", "cf_pakar_estimasi"] if c in rules_df.columns]], use_container_width=True, hide_index=True)
+
+else:
+    st.subheader("Cara kerja sistem")
+    st.markdown("""
+1. Pengguna memilih gejala dan tingkat keyakinan untuk setiap gejala.
+2. **Forward Chaining** mencocokkan fakta gejala dengan premis IF pada aturan produksi.
+3. Jika premis cocok, aturan ditembakkan dan kesimpulan penyakit ditambahkan ke daftar kandidat.
+4. **Certainty Factor** menghitung CF aturan dari CF pakar dan CF pengguna.
+5. CF beberapa gejala untuk penyakit yang sama digabungkan menggunakan kombinasi CF positif.
+6. Sistem menampilkan maksimal delapan kandidat, deskripsi, informasi pencegahan dari workbook, serta rule trace.
+
+**Rumus CF aturan:** CF(H,E) = CF pakar × CF pengguna.
+
+**Kombinasi CF positif:** CF gabungan = CF lama + CF baru × (1 − CF lama).
+
+**Catatan metodologi:** Workbook menyediakan kolom `cf_pakar_estimasi` dan bobot gejala. Karena nilai `cf_pakar_estimasi` yang tersedia berskala sangat kecil, prototipe menggunakan normalisasi bobot gejala (bobot/7) sebagai estimasi CF pakar, dan tetap menampilkan CF asli pada jejak aturan agar prosesnya transparan. Estimasi ini perlu disahkan oleh pakar kesehatan sebelum penggunaan nyata.
+
+**Batasan:** Dataset memuat nama penyakit dan gejala, tetapi informasi asal rujukan medis eksternal tidak tercantum lengkap di workbook. Untuk laporan akademik, cantumkan workbook sebagai sumber basis data dan tambahkan referensi medis resmi yang diverifikasi dosen/pakar. Jangan menggunakan aplikasi ini untuk menentukan obat atau menggantikan konsultasi medis.
+""")
+    st.subheader("Ringkasan pemenuhan spesifikasi UAS")
+    st.table(pd.DataFrame([
+        ["Basis pengetahuan", f"{len(rules_df)} aturan, {len(symptoms_df)} gejala, {len(diseases_df)} penyakit", "Memenuhi jumlah minimum"],
+        ["Mesin inferensi", "Forward Chaining dengan pencocokan aturan dan rule trace", "Diimplementasikan"],
+        ["Ketidakpastian", "Certainty Factor", "Diimplementasikan; bobot CF perlu validasi pakar"],
+        ["Explanation Facility", "Daftar aturan aktif dan rincian CF pakar/pengguna/aturan", "Diimplementasikan"],
+    ], columns=["Spesifikasi", "Implementasi", "Status"]))
+
+st.divider()
+st.caption("Proyek akademik UAS Sistem Pakar • Python + Streamlit")
